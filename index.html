@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Разбор партий — шахматы</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#161512">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
   :root{
     --bg:#161512; --panel:#262421; --panel2:#302e2b; --line:#3d3a37;
@@ -103,6 +106,10 @@
   .uinfo{display:flex;flex-direction:column;line-height:1.15;min-width:0}
   .uinfo b{font-size:13px;color:#e8e6e3;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px}
   .uinfo span{font-size:11px;color:#8b8987}
+  .p2pstep{margin:10px 0 6px;font-size:13px;color:#BABABA}
+  #pane-p2p textarea{width:100%;min-height:64px;box-sizing:border-box;margin:6px 0;font:11px/1.45 Consolas,monospace;background:#1b1a18;color:#BABABA;border:1px solid #3d3a37;border-radius:3px;padding:6px;resize:vertical}
+  #pane-p2p textarea:focus{outline:2px solid #629924;outline-offset:-2px}
+  .p2plog{white-space:pre-wrap;font:11px/1.45 Consolas,monospace;color:#8b8987;max-height:110px;overflow:auto;margin:8px 0 0}
   .playerlist{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
   .player{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #3d3a37;border-radius:3px;background:#262421}
   .player .pav{width:34px;height:34px;border-radius:50%;background:#3d3a37;display:flex;align-items:center;justify-content:center;font-weight:700;color:#e8e6e3;flex:none;text-transform:uppercase}
@@ -259,6 +266,7 @@
         <button type="button" role="tab" aria-selected="false" data-tab="engine">Движок</button>
         <button type="button" role="tab" aria-selected="false" data-tab="bot">Бот</button>
         <button type="button" role="tab" aria-selected="false" data-tab="lobby">Игроки</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="p2p">P2P</button>
       </div>
 
       <section class="tabpane on" id="pane-analysis">
@@ -348,6 +356,52 @@
         <div id="lobbyGame" class="gamebox" hidden></div>
         <div id="lobbyList" class="playerlist"></div>
         <div class="status" id="lobbyStatus">Онлайн-режим не настроен.</div>
+      </section>
+
+      <section class="tabpane" id="pane-p2p">
+        <div class="hint" style="margin:0 0 12px">
+          Прямое соединение WebRTC: ходы идут с устройства на устройство. STUN-сервер помогает найти соперника, но партия от него не зависит.
+        </div>
+
+        <div id="p2pSetup">
+          <div class="row" style="margin-bottom:10px">
+            <button type="button" class="primary grow" id="bP2PHost">Создать игру</button>
+            <button type="button" class="grow" id="bP2PJoin">Подключиться</button>
+          </div>
+
+          <div id="p2pHostBox" hidden>
+            <div class="p2pstep"><b>Шаг 1.</b> Скопируйте приглашение и отправьте второму игроку.</div>
+            <textarea id="p2pOfferOut" readonly placeholder="Здесь появится строка приглашения"></textarea>
+            <div class="row"><button type="button" id="bP2PCopyOffer">Скопировать приглашение</button></div>
+
+            <div id="p2pHostStep2" hidden>
+              <div class="p2pstep"><b>Шаг 2.</b> Вставьте ответ гостя и нажмите «Применить ответ».</div>
+              <textarea id="p2pAnswerIn" placeholder="Вставьте сюда ответ гостя"></textarea>
+              <button type="button" class="primary" id="bP2PApplyAnswer">Применить ответ</button>
+            </div>
+          </div>
+
+          <div id="p2pGuestBox" hidden>
+            <div class="p2pstep"><b>Шаг 1.</b> Вставьте приглашение хоста и нажмите «Принять приглашение».</div>
+            <textarea id="p2pOfferIn" placeholder="Вставьте сюда приглашение от хоста"></textarea>
+            <button type="button" class="primary" id="bP2PAccept">Принять приглашение</button>
+
+            <div id="p2pGuestStep2" hidden>
+              <div class="p2pstep"><b>Шаг 2.</b> Скопируйте ответ и отправьте его хосту.</div>
+              <textarea id="p2pAnswerOut" readonly placeholder="Здесь появится ответ"></textarea>
+              <button type="button" id="bP2PCopyAnswer">Скопировать ответ</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="p2pGame" class="gamebox" hidden>
+          <div><b>Соперник подключён</b></div>
+          <div id="p2pTurn"></div>
+          <div class="row"><button type="button" id="bP2PQuit">Покинуть партию</button></div>
+        </div>
+
+        <div class="status" id="p2pStatus">Выберите «Создать игру» или «Подключиться».</div>
+        <pre class="p2plog" id="p2pLog"></pre>
       </section>
     </aside>
   </div>
@@ -856,6 +910,7 @@ function isTarget(i){
 function onSquare(sq){
   if (clock.over) return;
   if (FB.game && FB.game.id && current.turn !== FB.game.mySide) return;
+  if (P2P.connected && current.turn !== P2P.mySide) return;
   if (bot.active && current.turn === bot.side){ handlePremoveClick(sq); return; }
   var p = current.board[sq];
   if (selected >= 0){
@@ -883,6 +938,7 @@ function playMove(mv){
   analysis = null;
   clockSwitch();
   if (FB.game && FB.game.id) fbSendFen();
+  if (P2P.connected && !P2P.applying) p2pSendMove(mv);
   var flipFromRect = cells[mv.from].getBoundingClientRect();
   renderBoard(true);
   var movedSvg = cells[mv.to].querySelector(".p svg");
@@ -1265,6 +1321,7 @@ boardEl.addEventListener("pointerdown", function(e){
   var sq = +c.dataset.sq;
   var p = current.board[sq];
   if (FB.game && FB.game.id && current.turn !== FB.game.mySide) return;
+  if (P2P.connected && current.turn !== P2P.mySide) return;
   if (bot.active && current.turn === bot.side) return;
   if (!p || p[0] !== current.turn) return;
   selected = sq;
@@ -1615,6 +1672,233 @@ document.getElementById("botLevel").addEventListener("input", function(e){
 });
 document.getElementById("bBotNew").addEventListener("click", botNewGame);
 document.getElementById("bBotStop").addEventListener("click", botStop);
+
+/* ═══ P2P: WebRTC DataChannel ═══ */
+var P2P = { pc: null, dc: null, role: null, mySide: null, connected: false, applying: false };
+
+function p2pEl(id){ return document.getElementById(id); }
+function p2pStatus(msg){ var el = p2pEl("p2pStatus"); if (el) el.textContent = msg; }
+function p2pLog(msg){
+  var el = p2pEl("p2pLog");
+  if (el){ el.textContent += (el.textContent ? "\n" : "") + msg; el.scrollTop = el.scrollHeight; }
+}
+
+function p2pEncode(obj){
+  try { return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))); } catch(e){ return ""; }
+}
+function p2pDecode(str){
+  var s = String(str || "").trim().replace(/\s+/g, "");
+  if (!s) return null;
+  try { return JSON.parse(decodeURIComponent(escape(atob(s)))); } catch(e){ return null; }
+}
+
+function p2pNewPc(){
+  var pc = new RTCPeerConnection({
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ]
+  });
+  pc.oniceconnectionstatechange = function(){
+    p2pLog("ICE: " + pc.iceConnectionState);
+    if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") p2pConnected();
+    if (pc.iceConnectionState === "failed") p2pStatus("Не удалось соединиться. Проверьте, что приглашение и ответ переданы целиком.");
+  };
+  pc.ondatachannel = function(e){ p2pAttach(e.channel); };
+  return pc;
+}
+
+function p2pWaitIce(pc){
+  return new Promise(function(res){
+    if (pc.iceGatheringState === "complete") return res();
+    var done = false;
+    function finish(){ if (done) return; done = true; res(); }
+    pc.addEventListener("icegatheringstatechange", function(){
+      if (pc.iceGatheringState === "complete") finish();
+    });
+    setTimeout(finish, 3500);
+  });
+}
+
+function p2pAttach(ch){
+  P2P.dc = ch;
+  ch.onopen = function(){ p2pConnected(); };
+  ch.onclose = function(){ P2P.connected = false; p2pStatus("Соединение закрыто."); p2pRender(); };
+  ch.onmessage = function(e){ p2pOnMessage(e.data); };
+}
+
+async function p2pCreateOffer(){
+  p2pReset(false);
+  P2P.role = "host"; P2P.mySide = "w";
+  p2pEl("p2pHostBox").hidden = false;
+  p2pEl("p2pGuestBox").hidden = true;
+  p2pStatus("Создаём приглашение…");
+  var pc = p2pNewPc(); P2P.pc = pc;
+  p2pAttach(pc.createDataChannel("chess", { ordered: true }));
+  var offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await p2pWaitIce(pc);
+  var txt = p2pEncode({ t: "offer", sdp: pc.localDescription.sdp });
+  p2pEl("p2pOfferOut").value = txt;
+  p2pEl("p2pHostStep2").hidden = false;
+  p2pStatus("Приглашение готово — скопируйте и отправьте гостю.");
+  p2pLog("Приглашение: " + txt.length + " символов");
+}
+
+async function p2pAcceptOffer(){
+  var data = p2pDecode(p2pEl("p2pOfferIn").value);
+  if (!data || data.t !== "offer" || !data.sdp){
+    p2pStatus("Не удалось прочитать приглашение: проверьте, что строка скопирована целиком.");
+    return;
+  }
+  p2pReset(false);
+  P2P.role = "guest"; P2P.mySide = "b";
+  p2pStatus("Создаём ответ…");
+  var pc = p2pNewPc(); P2P.pc = pc;
+  try {
+    await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+    var answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await p2pWaitIce(pc);
+  } catch(e){
+    p2pStatus("Ошибка соединения: " + e.message);
+    return;
+  }
+  var txt = p2pEncode({ t: "answer", sdp: pc.localDescription.sdp });
+  p2pEl("p2pAnswerOut").value = txt;
+  p2pEl("p2pGuestStep2").hidden = false;
+  p2pStatus("Ответ готов — скопируйте и отправьте хосту.");
+  p2pLog("Ответ: " + txt.length + " символов");
+}
+
+async function p2pApplyAnswer(){
+  var data = p2pDecode(p2pEl("p2pAnswerIn").value);
+  if (!data || data.t !== "answer" || !data.sdp){ p2pStatus("Не удалось прочитать ответ."); return; }
+  if (!P2P.pc){ p2pStatus("Сначала создайте игру."); return; }
+  try { await P2P.pc.setRemoteDescription({ type: "answer", sdp: data.sdp }); }
+  catch(e){ p2pStatus("Ошибка ответа: " + e.message); return; }
+  p2pStatus("Ответ применён, ждём соединения…");
+  p2pLog("Ответ применён");
+}
+
+function p2pConnected(){
+  if (P2P.connected) return;
+  P2P.connected = true;
+  botStop();
+  premove = null; preSelect = -1;
+  positions = [START_FEN]; moves = []; ply = 0;
+  current = parseFEN(START_FEN);
+  selected = -1; legalFor = []; analysis = null;
+  flipped = P2P.mySide === "b";
+  layout(); renderMoves(); updateEvalBar(); clockReset();
+  p2pEl("p2pSetup").hidden = true;
+  p2pEl("p2pGame").hidden = false;
+  p2pStatus("Соединение установлено. Вы играете " + (P2P.mySide === "w" ? "белыми" : "чёрными") + ".");
+  p2pRender();
+  toast("P2P: партия началась");
+}
+
+function p2pRender(){
+  var el = p2pEl("p2pTurn");
+  if (!el) return;
+  el.textContent = P2P.connected ? (current.turn === P2P.mySide ? "Ваш ход" : "Ход соперника") : "";
+}
+
+function p2pSendMove(mv){
+  if (!P2P.connected || !P2P.dc || P2P.dc.readyState !== "open") return;
+  try {
+    P2P.dc.send(JSON.stringify({
+      type: "move", from: mv.from, to: mv.to,
+      promo: mv.promo || "", fen: toFEN(current)
+    }));
+  } catch(e){}
+}
+
+function p2pOnMessage(raw){
+  var msg;
+  try { msg = JSON.parse(raw); } catch(e){ return; }
+  if (!msg || !msg.type) return;
+  if (msg.type === "move") p2pApplyRemote(msg);
+  else if (msg.type === "resign"){ p2pStatus("Соперник сдался."); toast("Соперник сдался"); }
+}
+
+function p2pApplyRemote(msg){
+  if (current.turn === P2P.mySide) return;
+  var legal = legalMoves(current), mv = null;
+  for (var i = 0; i < legal.length; i++){
+    if (legal[i].from === msg.from && legal[i].to === msg.to && (!msg.promo || legal[i].promo === msg.promo)){
+      mv = legal[i];
+      break;
+    }
+  }
+  P2P.applying = true;
+  try {
+    if (mv) playMove(mv);
+    else if (msg.fen){
+      current = parseFEN(msg.fen);
+      positions = [msg.fen]; moves = []; ply = 0;
+      selected = -1; legalFor = []; analysis = null;
+      renderBoard(true); renderMoves(); updateEvalBar();
+    }
+  } catch(e){ p2pLog("Ошибка хода соперника: " + e.message); }
+  P2P.applying = false;
+  p2pRender();
+}
+
+function p2pCopy(id){
+  var el = p2pEl(id);
+  if (!el || !el.value){ toast("Поле пустое"); return; }
+  el.focus(); el.select();
+  try { el.setSelectionRange(0, el.value.length); } catch(e){}
+  var ok = false;
+  try { ok = document.execCommand("copy"); } catch(e){ ok = false; }
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(el.value).catch(function(){});
+  }
+  toast(ok ? "Скопировано" : "Текст выделен — скопируйте вручную");
+}
+
+function p2pReset(clearUi){
+  if (P2P.dc){ try { P2P.dc.close(); } catch(e){} }
+  if (P2P.pc){ try { P2P.pc.close(); } catch(e){} }
+  P2P.pc = null; P2P.dc = null; P2P.connected = false; P2P.applying = false;
+  if (clearUi === false) return;
+  p2pEl("p2pOfferOut").value = "";
+  p2pEl("p2pAnswerOut").value = "";
+  p2pEl("p2pAnswerIn").value = "";
+  p2pEl("p2pHostStep2").hidden = true;
+  p2pEl("p2pGuestStep2").hidden = true;
+  p2pEl("p2pGame").hidden = true;
+  p2pEl("p2pSetup").hidden = false;
+  p2pEl("p2pLog").textContent = "";
+  p2pRender();
+}
+
+function p2pQuit(){
+  if (P2P.dc && P2P.dc.readyState === "open"){
+    try { P2P.dc.send(JSON.stringify({ type: "resign" })); } catch(e){}
+  }
+  p2pReset(true);
+  p2pStatus("Партия завершена. Можно создать новую.");
+}
+
+function p2pBindUi(){
+  p2pEl("bP2PHost").addEventListener("click", function(){
+    p2pEl("p2pHostBox").hidden = false;
+    p2pEl("p2pGuestBox").hidden = true;
+    p2pCreateOffer();
+  });
+  p2pEl("bP2PJoin").addEventListener("click", function(){
+    p2pEl("p2pGuestBox").hidden = false;
+    p2pEl("p2pHostBox").hidden = true;
+    p2pStatus("Вставьте приглашение от хоста и нажмите «Принять приглашение».");
+  });
+  p2pEl("bP2PAccept").addEventListener("click", p2pAcceptOffer);
+  p2pEl("bP2PApplyAnswer").addEventListener("click", p2pApplyAnswer);
+  p2pEl("bP2PCopyOffer").addEventListener("click", function(){ p2pCopy("p2pOfferOut"); });
+  p2pEl("bP2PCopyAnswer").addEventListener("click", function(){ p2pCopy("p2pAnswerOut"); });
+  p2pEl("bP2PQuit").addEventListener("click", p2pQuit);
+}
 
 /* ═══ Firebase: аккаунт, лобби, онлайн-игра ═══ */
 var FB_SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
@@ -2077,9 +2361,16 @@ clockReset();
 layout();
 renderMoves();
 updateEvalBar();
+p2pBindUi();
 fbBindUi();
 fbRenderUser();
 fbInit();
+
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")){
+  window.addEventListener("load", function(){
+    navigator.serviceWorker.register("service-worker.js").catch(function(){});
+  });
+}
 })();
 </script>
 </body>
