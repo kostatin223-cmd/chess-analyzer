@@ -939,6 +939,7 @@ function playMove(mv){
   clockSwitch();
   if (FB.game && FB.game.id) fbSendFen();
   if (P2P.connected && !P2P.applying) p2pSendMove(mv);
+  if (P2P.connected) p2pRender();
   var flipFromRect = cells[mv.from].getBoundingClientRect();
   renderBoard(true);
   var movedSvg = cells[mv.to].querySelector(".p svg");
